@@ -23,7 +23,7 @@ impl Drawable {
         entity: Entity,
         window: &RawHandleWrapper,
         size: UVec2,
-    ) -> Result<(Self, Arc<glow::Context>)> {
+    ) -> Result<(Self, Arc<glow::Context>, UVec2)> {
         let raw = window.get_window_handle();
         #[cfg(target_os = "macos")]
         let preference = DisplayApiPreference::Cgl;
@@ -75,12 +75,16 @@ impl Drawable {
                 _window: window.clone(),
             },
             Arc::new(gl),
+            size,
         ))
     }
 
-    pub fn resize(&self, size: UVec2) {
-        self.surface
-            .resize(&self.context, nonzero(size.x), nonzero(size.y));
+    pub fn resize(&self, size: UVec2) -> UVec2 {
+        if size.min_element() > 0 {
+            self.surface
+                .resize(&self.context, nonzero(size.x), nonzero(size.y));
+        }
+        size
     }
 
     pub fn present(&self) -> Result {

@@ -21,7 +21,7 @@ pub struct WindowedSettings {
     /// Otherwise, load a face here to start painting the terminal.
     /// Select the preferred family with `set_monospace_family`.
     pub fonts: fontdb::Database,
-    /// Font size in logical pixels per em, scaled by the primary window's scale factor.
+    /// Font size in logical pixels per em.
     pub font_size: f32,
 }
 
@@ -53,6 +53,7 @@ pub struct WindowedGraphics {
     gl: Arc<glow::Context>,
     drawable: Drawable,
     window: Entity,
+    window_size: UVec2,
     size: UVec2,
     scale: f32,
 }
@@ -63,7 +64,8 @@ impl WindowedGraphics {
         &self.gl
     }
 
-    /// Drawable dimensions in physical pixels.
+    /// Drawable dimensions in physical pixels. On the web the drawing buffer can
+    /// be smaller than the window to stay within WebGL limits.
     pub fn physical_size(&self) -> UVec2 {
         self.size
     }
@@ -133,13 +135,14 @@ fn attach(
     }
     let target = target.map(|(e, handle, w)| (e, handle.clone(), w.resolution.physical_size()));
     detach(world);
-    if let Some((window, handle, size)) = target {
-        let (drawable, gl) = Drawable::new(window, &handle, size)?;
+    if let Some((window, handle, window_size)) = target {
+        let (drawable, gl, size) = Drawable::new(window, &handle, window_size)?;
         world.insert_non_send(WindowedGraphics {
             renderer: None,
             gl,
             drawable,
             window,
+            window_size,
             size,
             scale: 0.0,
         });
@@ -163,16 +166,16 @@ fn fit(
     let (Some(window), Some(mut graphics), Some(mut context)) = (window, graphics, context) else {
         return Ok(());
     };
-    let size = window.resolution.physical_size();
-    let resized = size != graphics.size;
-    let scale = window.scale_factor();
-    if resized {
-        if size.min_element() > 0 {
-            graphics.drawable.resize(size);
+    let window_size = window.resolution.physical_size();
+    if window_size != graphics.window_size {
+        let size = graphics.drawable.resize(window_size);
+        graphics.window_size = window_size;
+        if size != graphics.size {
+            graphics.size = size;
+            context.fitted = false;
         }
-        graphics.size = size;
-        context.fitted = false;
     }
+    let size = graphics.size;
     if size.min_element() == 0 || settings.fonts.is_empty() {
         if settings.is_changed() {
             graphics.renderer = None;
@@ -181,6 +184,9 @@ fn fit(
         return Ok(());
     }
     let pixels = Size::new(size.x.try_into()?, size.y.try_into()?);
+    // Use the long side to avoid amplifying rounding on narrow drawing buffers.
+    let pixel_ratio = size.max_element() as f32 / window_size.max_element() as f32;
+    let scale = window.scale_factor() * pixel_ratio;
     let rebuild = graphics.renderer.is_none() || graphics.scale != scale || settings.is_changed();
     if rebuild {
         // SAFETY: this non-send system runs on the drawable's thread. Its GL resources
@@ -222,7 +228,8 @@ fn track_cursor(
         if !context.fitted || !window.visible {
             return None;
         }
-        let pixels = window.physical_cursor_position()?;
+        let pixels = window.physical_cursor_position()?
+            * (graphics.size.as_vec2() / graphics.window_size.as_vec2());
         let cell_size = graphics.renderer.as_ref()?.cell_size();
         let grid = context.backend().size().ok()?;
         let x = (pixels.x / f32::from(cell_size.width)).floor() as u16;
