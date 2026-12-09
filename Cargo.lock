@@ -4119,7 +4119,7 @@ dependencies = [
 [[package]]
 name = "ratatui-alacritty-next"
 version = "0.1.0"
-source = "git+https://github.com/StratusFearMe21/ratatui-alacritty#a9b2ecac014a07a3b6620a3f4525a0bfa3023a91"
+source = "git+https://github.com/StratusFearMe21/ratatui-alacritty#9fb63f46e4083e27dfe2cafdac7d7fb79ff2a8d7"
 dependencies = [
  "bytemuck",
  "fontdb",
