@@ -1,4 +1,11 @@
 pub mod context;
+#[cfg_attr(not(target_arch = "wasm32"), path = "native.rs")]
+#[cfg_attr(target_arch = "wasm32", path = "web.rs")]
+#[allow(
+    unsafe_code,
+    reason = "The native platform adapter owns the raw window handles and current GL context."
+)]
+mod platform;
 pub mod plugin;
 
 use crate::{WindowedContext, ratatui_plugin::add_context};
@@ -25,40 +32,13 @@ impl Plugin for WindowedContextPlugin {
     }
 }
 
-/// The windowed backend: the plugin, the backend the context draws into, and the renderer's
-/// configuration and inspection types.
-///
-/// See [`WindowedPlugin`](windowed::WindowedPlugin) for when to draw. The context also carries
-/// the renderer's components: configure it through its
-/// [`TerminalRenderConfig`](windowed::TerminalRenderConfig) in `Startup` or later, and read what
-/// was drawn from its [`TerminalTexture`](windowed::TerminalTexture):
-///
-/// ```no_run
-/// use bevy::prelude::*;
-/// use bevy_ratatui::{WindowedContext, WindowedPlugins, windowed::*};
-///
-/// fn larger_text(mut config: Single<&mut TerminalRenderConfig, With<WindowedContext>>) {
-///     config.sizing = TerminalSizing::font(24.0);
-/// }
-///
-/// App::new()
-///     .add_plugins((DefaultPlugins, WindowedPlugins))
-///     .add_systems(Startup, larger_text);
-/// ```
+/// Renderer settings, the shared glow context, and frame scheduling for the primary window.
 pub mod windowed {
-    pub use super::plugin::{WindowedPlugin, WindowedSystems};
-    /// The backend the windowed context draws into.
-    pub use bevy_terminal_ratatui::RatatuiBackend;
-    /// Renderer configuration and inspection types for the windowed terminal.
-    pub use bevy_terminal_ratatui::prelude::{
-        BlinkConfig, CellGeometry, CursorConfig, CursorStyle, FontFaces, FontHinting, FontSource,
-        GridSize, RasterConfig, TerminalFailure, TerminalGeometry, TerminalRenderConfig,
-        TerminalSizing, TerminalStats, TerminalStatus, TerminalSystems, TerminalTexture,
-        TerminalTheme,
+    pub use super::plugin::{
+        WindowedGraphics, WindowedGraphicsClosing, WindowedPlugin, WindowedRenderSystems,
+        WindowedSettings, WindowedSystems,
     };
-    /// The grid the backend draws into, as [`RatatuiBackend::grid`] returns it, and its cells.
-    pub use bevy_terminal_ratatui::prelude::{
-        CellOccupancy, CellPosition, StyleFlags, TerminalCell, TerminalColor, TerminalGrid,
-        TerminalStyle,
-    };
+    pub use fontdb;
+    pub use glow;
+    pub use ratatui_alacritty_next::GridBackend as RatatuiBackend;
 }

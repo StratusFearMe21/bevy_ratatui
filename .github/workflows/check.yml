@@ -70,10 +70,13 @@ jobs:
         run: cargo clippy --locked --no-default-features --features windowed --all-targets -- -D warnings
       - name: clippy (all-features)
         run: cargo clippy --locked --all-features --all-targets -- -D warnings
-      # `windowed_system_fonts` needs `bevy/system_font_discovery`, which no crate feature enables.
-      - name: check every example
+      - name: build desktop and WebGL examples
         if: ${{ matrix.toolchain == 'stable' }}
-        run: cargo check --locked --examples --features windowed,bevy/system_font_discovery
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo build --locked -p windowed-egui
+          cargo build --locked -p windowed-egui --target wasm32-unknown-unknown
+          cargo build --locked --target wasm32-unknown-unknown --no-default-features --features windowed --examples
       # Every example the published archive declares must build from the archive alone.
       - name: package and check its examples
         if: ${{ matrix.toolchain == 'stable' }}
@@ -81,7 +84,7 @@ jobs:
           cargo package --locked --no-verify
           mkdir -p "$RUNNER_TEMP/pkg"
           tar -xzf target/package/bevy_ratatui-*.crate -C "$RUNNER_TEMP/pkg"
-          cargo check --locked --manifest-path "$RUNNER_TEMP"/pkg/bevy_ratatui-*/Cargo.toml --target-dir target --examples --features windowed,bevy/system_font_discovery
+          cargo check --locked --manifest-path "$RUNNER_TEMP"/pkg/bevy_ratatui-*/Cargo.toml --target-dir target --examples --all-features
 
   msrv:
     name: msrv - 1.97.1

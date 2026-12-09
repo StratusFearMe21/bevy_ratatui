@@ -1,26 +1,5 @@
-//! Ways to give the windowed terminal its fonts, using the bundled fonts under `assets/fonts/`.
-//! For OS font discovery, see `examples/windowed_system_fonts.rs`.
-//!
-//! - **JetBrains Mono** (4 faces): loaded by the `AssetServer`, with a `FontSource::list` of
-//!   fallback fonts for symbols, RTL scripts, CJK, color emoji and Nerd Fonts icons
-//! - **Hack** (4 faces): embedded with `include_bytes!`, no fallback list
-//! - **DejaVu Sans Mono** (regular only): one face for every style, with the fallbacks
-//! - **Bevy's default font**: what a terminal uses unconfigured
-//!
-//! A preset without a fallback list may still show scripts its font lacks, since Bevy can find
-//! them in other loaded fonts. Only a list says which fonts are tried, and in which order.
-//!
-//! Run with:
-//! ```sh
-//! cargo run --example windowed_fonts --features windowed
-//! ```
-//!
-//! Keys:
-//! - `Tab` / `F` (`Shift+Tab` back): cycle font presets
-//! - `+` / `-`: increase or decrease font size (the grid refills the window)
-//! - `C`: cycle cursor style (`Block`, `Bar`, `Underline`)
-//! - `↑`/`↓` or `j`/`k`, `PageUp`/`PageDown`, `Home`/`End`, mouse wheel: scroll
-//! - `Q` / `Esc`: quit
+//! Embedded font families and fallback glyphs in the OpenGL/WebGL terminal.
+//! Tab cycles families, +/- adjusts size, arrows or the wheel scroll, and Q exits.
 
 use bevy::{
     app::AppExit,
@@ -33,9 +12,7 @@ use bevy::{
 };
 use bevy_ratatui::{
     WindowedContext, WindowedPlugins,
-    windowed::{
-        CursorStyle, FontFaces, FontSource, TerminalRenderConfig, TerminalSizing, TerminalTexture,
-    },
+    windowed::{WindowedSettings, fontdb::Database},
 };
 use ratatui::{
     layout::{Constraint, Layout, Position},
@@ -61,21 +38,20 @@ const FACES: [(&str, Modifier); 4] = [
 ];
 
 /// The presets' labels, in the order `Tab` cycles them.
-const PRESETS: [&str; 4] = [
-    "JetBrains Mono (4 faces, AssetServer + FontSource::list fallbacks)",
-    "Hack (4 faces, embedded with include_bytes!, no fallback list)",
-    "DejaVu Sans Mono (regular only, AssetServer + fallbacks)",
-    "Bevy default font (Fira Mono ASCII subset, no fallback list)",
+const PRESETS: &[&str] = &[
+    "JetBrains Mono",
+    "Hack",
+    #[cfg(feature = "default_fonts")]
+    "DejaVu Sans Mono",
 ];
 
 #[derive(Resource)]
-struct FontLibrary([FontFaces; PRESETS.len()]);
+struct FontLibrary([Database; PRESETS.len()]);
 
 #[derive(Resource)]
 struct DemoState {
     preset: usize,
     font_size: f32,
-    cursor_style: CursorStyle,
     scroll: u16,
     /// Lines the wheel has turned that are not scrolled yet: less than one.
     wheel_lines: f32,
@@ -87,7 +63,6 @@ impl Default for DemoState {
         Self {
             preset: 0,
             font_size: 16.0,
-            cursor_style: CursorStyle::Block,
             scroll: 0,
             wheel_lines: 0.0,
             page_height: 24,
@@ -99,12 +74,6 @@ impl Default for DemoState {
 struct Showcase {
     lines: Vec<Line<'static>>,
     cursor_line: u16,
-}
-
-/// A font followed by the fonts that supply the symbols it lacks.
-fn with_fallbacks(primary: Handle<Font>, fallbacks: &[Handle<Font>]) -> FontSource {
-    let fonts = std::iter::once(primary).chain(fallbacks.iter().cloned());
-    FontSource::list(fonts.map(FontSource::from).collect::<Vec<_>>())
 }
 
 fn main() -> AppExit {
@@ -127,53 +96,30 @@ fn main() -> AppExit {
         .run()
 }
 
-fn setup_fonts(
-    mut commands: Commands,
-    asset_server: Res<AssetServer>,
-    mut fonts: ResMut<Assets<Font>>,
-    state: Res<DemoState>,
-    mut config: Single<&mut TerminalRenderConfig, With<WindowedContext>>,
-) {
-    let dejavu: Handle<Font> = asset_server.load("fonts/dejavu-sans-mono/DejaVuSansMono.ttf");
-    // Tried in order for a symbol the primary font lacks.
-    let fallbacks = [
-        dejavu.clone(),
-        asset_server.load("fonts/cascadia-mono/CascadiaMono-Regular.ttf"),
-        asset_server.load("fonts/fidelity/FidelityCJK.otf"),
-        asset_server.load("fonts/fidelity/FidelityColorEmoji.ttf"),
-        asset_server.load("fonts/fidelity/FidelityNerdSymbols.ttf"),
-    ];
-    let jetbrains = |face: &str| {
-        let path = format!("fonts/jetbrains-mono/JetBrainsMono-{face}.ttf");
-        with_fallbacks(asset_server.load(path), &fallbacks)
-    };
-    let jetbrains = FontFaces {
-        regular: jetbrains("Regular"),
-        bold: Some(jetbrains("Bold")),
-        italic: Some(jetbrains("Italic")),
-        bold_italic: Some(jetbrains("BoldItalic")),
-        synthesize: true,
-    };
-
-    let mut hack = |bytes: &[u8]| FontSource::from(fonts.add(Font::from_bytes(bytes.to_vec())));
-    let hack = FontFaces {
-        regular: hack(HACK_REGULAR),
-        bold: Some(hack(HACK_BOLD)),
-        italic: Some(hack(HACK_ITALIC)),
-        bold_italic: Some(hack(HACK_BOLD_ITALIC)),
-        synthesize: true,
-    };
-
-    // One face: bold and italic text is drawn with it too.
-    let dejavu = FontFaces::regular(with_fallbacks(dejavu, &fallbacks[1..]));
-
-    let bevy_default = FontFaces::default();
-
-    let library = FontLibrary([jetbrains, hack, dejavu, bevy_default]);
-    config.font = library.0[state.preset].clone();
-    config.sizing = TerminalSizing::font(state.font_size);
-    config.cursor.style = state.cursor_style;
-    commands.insert_resource(library);
+fn setup_fonts(mut commands: Commands, mut settings: ResMut<WindowedSettings>) {
+    let mut fonts = settings.fonts.clone();
+    for bytes in [
+        HACK_REGULAR,
+        HACK_BOLD,
+        HACK_ITALIC,
+        HACK_BOLD_ITALIC,
+        include_bytes!("../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
+        include_bytes!("../assets/fonts/jetbrains-mono/JetBrainsMono-Bold.ttf"),
+        include_bytes!("../assets/fonts/jetbrains-mono/JetBrainsMono-Italic.ttf"),
+        include_bytes!("../assets/fonts/jetbrains-mono/JetBrainsMono-BoldItalic.ttf"),
+        include_bytes!("../assets/fonts/fidelity/FidelityCJK.otf"),
+        include_bytes!("../assets/fonts/fidelity/FidelityColorEmoji.ttf"),
+        include_bytes!("../assets/fonts/fidelity/FidelityNerdSymbols.ttf"),
+    ] {
+        fonts.load_font_data(bytes.to_vec());
+    }
+    let presets = std::array::from_fn(|i| {
+        let mut db = fonts.clone();
+        db.set_monospace_family(PRESETS[i]);
+        db
+    });
+    settings.fonts = presets[0].clone();
+    commands.insert_resource(FontLibrary(presets));
 }
 
 fn handle_input(
@@ -182,7 +128,7 @@ fn handle_input(
     mut wheel: MessageReader<MouseWheel>,
     library: Res<FontLibrary>,
     mut state: ResMut<DemoState>,
-    mut config: Single<&mut TerminalRenderConfig, With<WindowedContext>>,
+    mut config: ResMut<WindowedSettings>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
@@ -221,19 +167,11 @@ fn handle_input(
             }
             Key::Character(ch) if ch.as_str() == "+" || ch.as_str() == "=" => {
                 state.font_size = (state.font_size + FONT_STEP).min(MAX_FONT_SIZE);
-                config.sizing = TerminalSizing::font(state.font_size);
+                config.font_size = state.font_size;
             }
             Key::Character(ch) if ch.as_str() == "-" || ch.as_str() == "_" => {
                 state.font_size = (state.font_size - FONT_STEP).max(MIN_FONT_SIZE);
-                config.sizing = TerminalSizing::font(state.font_size);
-            }
-            Key::Character(ch) if ch.eq_ignore_ascii_case("c") => {
-                state.cursor_style = match state.cursor_style {
-                    CursorStyle::Block => CursorStyle::Bar,
-                    CursorStyle::Bar => CursorStyle::Underline,
-                    _ => CursorStyle::Block,
-                };
-                config.cursor.style = state.cursor_style;
+                config.font_size = state.font_size;
             }
             Key::ArrowDown => delta += 1,
             Key::Character(ch) if ch.eq_ignore_ascii_case("j") => delta += 1,
@@ -251,7 +189,7 @@ fn handle_input(
         && let Some(faces) = library.0.get(preset)
     {
         state.preset = preset;
-        config.font = faces.clone();
+        config.fonts = faces.clone();
     }
     if delta != 0 {
         state.scroll = (i32::from(state.scroll) + delta).clamp(0, i32::from(u16::MAX)) as u16;
@@ -344,9 +282,7 @@ fn showcase() -> Showcase {
 
     lines.push(Line::raw(""));
 
-    lines.push(heading(
-        " 4. Blinking cursor (press C to cycle Block / Bar / Underline) ",
-    ));
+    lines.push(heading(" 4. Block cursor "));
     let cursor_line = u16::try_from(lines.len()).unwrap_or(u16::MAX);
     lines.push(Line::from("cursor here > "));
 
@@ -356,21 +292,8 @@ fn showcase() -> Showcase {
 fn draw_showcase(
     mut state: ResMut<DemoState>,
     showcase: Res<Showcase>,
-    texture: Single<&TerminalTexture, With<WindowedContext>>,
     mut context: ResMut<WindowedContext>,
 ) -> Result {
-    let metrics = match texture.measured() {
-        Some(geometry) => format!(
-            "{}×{} cells · cell {:.1}×{:.1} px · scale {:.2}×",
-            geometry.grid().width,
-            geometry.grid().height,
-            geometry.cell_size().x,
-            geometry.cell_size().y,
-            geometry.raster_scale(),
-        ),
-        None => format!("status: {:?}", texture.status()),
-    };
-
     let total_lines = u16::try_from(showcase.lines.len()).unwrap_or(u16::MAX);
 
     context.draw(|frame| {
@@ -402,12 +325,14 @@ fn draw_showcase(
             Line::from(vec![
                 Span::styled("Size: ", Style::new().fg(Color::DarkGray)),
                 Span::raw(format!("{:.0} px", state.font_size)),
-                Span::styled("  ·  Cursor: ", Style::new().fg(Color::DarkGray)),
-                Span::raw(format!("{:?}", state.cursor_style)),
                 Span::styled("  ·  Scroll: ", Style::new().fg(Color::DarkGray)),
                 Span::raw(format!("{}/{}", state.scroll, max_scroll)),
                 Span::styled("  ·  ", Style::new().fg(Color::DarkGray)),
-                Span::styled(metrics, Style::new().fg(Color::Green)),
+                Span::raw(format!(
+                    "{} × {} cells",
+                    frame.area().width,
+                    frame.area().height
+                )),
             ]),
         ];
         frame.render_widget(Paragraph::new(header_text).block(header_block), header);
@@ -429,8 +354,6 @@ fn draw_showcase(
             Span::raw(" Font (Shift+Tab back)   "),
             Span::styled("[+/-]", Style::new().fg(Color::Yellow)),
             Span::raw(" Size   "),
-            Span::styled("[C]", Style::new().fg(Color::Yellow)),
-            Span::raw(" Cursor   "),
             Span::styled("[↑↓/jk/PgUp/PgDn/Wheel]", Style::new().fg(Color::Yellow)),
             Span::raw(" Scroll   "),
             Span::styled("[Q/Esc]", Style::new().fg(Color::Yellow)),

@@ -26,10 +26,14 @@ impl PluginGroup for TerminalPlugins {
     }
 }
 
+/// The [`Last`] set that restores the console on [`AppExit`]. Systems that
+/// request exit in `Last` should run before this set.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TerminalExitSystems;
+
 /// Create the terminal context, its session started, in [`ContextSystems`](crate::ContextSystems)
-/// unless one exists, and end its session in [`bevy::app::OnAppExitSystems`], keeping the context:
-/// following Bevy's convention, write [`AppExit`] before that set. A context the app supplies is
-/// kept as it is, suspended or not.
+/// unless one exists, and end its session in [`TerminalExitSystems`], keeping the context.
+/// A context the app supplies is kept as it is, suspended or not.
 ///
 /// Every session gets bracketed paste where supported, so a paste arrives as one `PasteMessage`,
 /// not as key input (nor as Bevy `KeyboardInput` when forwarding), and the Kitty protocol if
@@ -61,13 +65,15 @@ impl Plugin for TerminalContextPlugin {
         let kitty = self.enable_kitty_protocol.then_some(TerminalMode::Kitty);
         want(app, [TerminalMode::Paste].into_iter().chain(kitty));
         add_context(app, CrosstermContext::init);
+        #[cfg(feature = "windowed")]
+        app.configure_sets(Last, TerminalExitSystems.after(bevy::window::ExitSystems));
         app.add_systems(
             Last,
             // Dropping its session ends it, as dropping the context would. The message condition
             // comes first, so exits are read even with no context.
             (|mut context: ResMut<CrosstermContext>| *context = CrosstermContext::default())
                 .run_if(on_message::<AppExit>.and_then(resource_exists::<CrosstermContext>))
-                .in_set(bevy::app::OnAppExitSystems),
+                .in_set(TerminalExitSystems),
         );
     }
 }

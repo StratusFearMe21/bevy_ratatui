@@ -4,13 +4,13 @@ This guide takes an app from bevy_ratatui 0.13.0 to 0.14.0, one change at a
 time, most common first. Each `before` is 0.13 code; each `after` compiles
 against 0.14 (the snippets are checked as doctests).
 
-## Plugin setup: one group per backend
+## Plugin setup
 
-`RatatuiPlugins` is gone. The app picks its backend by adding that backend's
-plugin group: `TerminalPlugins` (feature `crossterm`) with `MinimalPlugins`, or
-`WindowedPlugins` (feature `windowed`) with `DefaultPlugins`. Cargo features now
-only decide what compiles, so one binary with both features can choose at
-runtime. `ContextPlugin` became `TerminalContextPlugin` and
+Replace `RatatuiPlugins::default()` and its accompanying Bevy group with
+`RatatuiPlugins::auto()`. With both features enabled, this uses a terminal
+when stdout is a TTY and opens a window otherwise. Apps that configure their
+own Bevy plugins can add `TerminalPlugins` (feature `crossterm`) or
+`WindowedPlugins` (feature `windowed`). `ContextPlugin` became `TerminalContextPlugin` and
 `WindowedContextPlugin`, members of those groups.
 
 ```rust,ignore
@@ -23,29 +23,20 @@ app.add_plugins((DefaultPlugins, RatatuiPlugins::default()));
 
 ```rust,no_run
 use bevy::prelude::*;
-use bevy_ratatui::{TerminalContextPlugin, TerminalPlugins, WindowedPlugins};
+use bevy_ratatui::{RatatuiPlugins, TerminalContextPlugin, TerminalPlugins, WindowedPlugins};
 
 // after: one of, each on its own App (adding a plugin twice panics)
+App::new().add_plugins(RatatuiPlugins::auto());
 App::new().add_plugins((MinimalPlugins, TerminalPlugins));
 App::new().add_plugins((
     MinimalPlugins,
     TerminalPlugins.set(TerminalContextPlugin { enable_kitty_protocol: false }),
 ));
 App::new().add_plugins((DefaultPlugins, WindowedPlugins));
-
-// or, with both features, choose at runtime
-let mut app = App::new();
-if std::env::args_os().any(|a| a == "--windowed") {
-    app.add_plugins((DefaultPlugins, WindowedPlugins));
-} else {
-    app.add_plugins((MinimalPlugins, TerminalPlugins));
-}
 ```
 
 `TerminalPlugins` needs no other plugin: an app that adds its own
-`ScheduleRunnerPlugin` and never added `MinimalPlugins` keeps that shape. If
-rustc suggests importing `ratatui_plugin` instead of `RatatuiPlugins`, ignore
-it: that is a private module, not a plugin group.
+`ScheduleRunnerPlugin` and never added `MinimalPlugins` keeps that shape.
 
 An app gets exactly one backend: with both groups' context plugins, or one
 group plus the other backend's context inserted before `ContextSystems`, setup
@@ -129,7 +120,7 @@ while the session is suspended or ended. `WindowedContext` still derefs to its
 `keyboard` and `mouse` are folded into `crossterm`, which also turns on
 `bevy/std`. `std`, `async_executor`, `libm` and `critical-section` are removed.
 Building with neither `crossterm` nor `windowed` is a compile error. The crate
-now declares `rust-version = "1.97.1"` and depends on `bevy` `0.20` and
+now declares `rust-version = "1.97.1"` and depends on `bevy` `0.19` and
 `ratatui` `0.30.1`.
 
 ```toml
@@ -452,8 +443,8 @@ No code change, but an app can notice:
 - **The resource means installed, not active.** It stays while suspended and
   after exit, so `resource_exists::<CrosstermContext>`, `Added` and removal
   observers no longer track the session: ask `is_active()`.
-- **Exit.** The session ends in `Last`, in Bevy's `OnAppExitSystems`, and the
-  context stays, inactive; write `AppExit` before that set.
+- **Exit.** The session ends in `Last`, in `bevy_ratatui::TerminalExitSystems`.
+  Write `AppExit` before that set. The context stays available after teardown.
 - **At most 512 terminal reports per update, and focus changes end the batch.**
   A flood (an unbracketed paste, a mouse storm) no longer holds one frame
   forever, and a focus change (`FocusLost` or `FocusGained`) ends the batch
@@ -490,55 +481,36 @@ app.finish();
 app.update();
 ```
 
-## Windowed backend: GPU rendering with `bevy_terminal`
+## Windowed OpenGL and WebGL rendering
 
-`soft_ratatui` is replaced by `bevy_terminal_ratatui`, which draws the Ratatui
-buffer on the GPU. `WindowedContext` derefs to
-`Terminal<bevy_ratatui::windowed::RatatuiBackend>`, so code that named
-`SoftBackend` or its pixmap methods no longer compiles. Fonts, sizing and the
-cursor are set on the context's `TerminalRenderConfig` component, from
-`Startup` on; what was drawn is read from its `TerminalTexture`.
+`WindowedContext` still dereferences to a Ratatui `Terminal`. Its backend is now
+the cell grid from `ratatui-alacritty-next`. The plugin fits the grid to the
+primary window's physical dimensions in `PreUpdate` and paints it in `Last`.
+The visible cells start at the top left. `MouseCell` is empty in the partial-cell
+margins at the right and bottom edges.
 
-```rust,ignore
-// before
-fn pixels(context: Res<RatatuiContext>) {
-    let width = context.backend().get_pixmap_width();
-}
-```
+Move font configuration from the old `TerminalRenderConfig` component into the
+`WindowedSettings` resource. Font sizes are logical pixels per em. Supply font
+bytes through `settings.fonts.load_font_data` and choose a monospace family
+with `set_monospace_family`. The independent `default_fonts` feature embeds
+DejaVu Sans Mono and is enabled by default. When disabling Cargo defaults,
+select `windowed,default_fonts` for the bundled face or `windowed` to supply
+your own fonts.
 
 ```rust,no_run
 use bevy::prelude::*;
-use bevy_ratatui::{WindowedContext, windowed::{TerminalRenderConfig, TerminalSizing}};
+use bevy_ratatui::{WindowedPlugins, windowed::WindowedSettings};
 
-// after
-fn larger_text(mut config: Single<&mut TerminalRenderConfig, With<WindowedContext>>) {
-    config.sizing = TerminalSizing::font(24.0);
-}
-App::new().add_systems(Startup, larger_text);
+App::new()
+    .add_plugins((DefaultPlugins, WindowedPlugins))
+    .add_systems(Startup, |mut settings: ResMut<WindowedSettings>| {
+        settings.font_size = 24.0;
+    });
 ```
 
-Behaviour you can notice:
-
-- **The grid fits the camera.** It starts at 80×24 (not 100×50) and in
-  `PreUpdate`, once measured and while the viewport is visible, fills the
-  visible part of the camera's viewport (the whole window without a viewport),
-  at the window's scale factor times `UiScale`, instead of following
-  `WindowResized` (a minimized window keeps its grid; manual
-  `backend_mut().resize(..)` and `TerminalRenderConfig::raster.scale` are
-  overwritten each `PreUpdate`). A texture is shown only while measured and
-  fitted to that viewport, so the first frames, a replaced context (including
-  `*context = WindowedContext::init()?`) until refitted, and loading or failed
-  measurement states are blank.
-- **The camera.** The terminal is shown on Bevy UI's default camera if it is an
-  active `Camera2d`/`Camera3d` on the primary window with room for a cell, else
-  the highest-order such camera, else a fallback `Camera2d` the plugin spawns,
-  keeps while no app camera qualifies (including in a window smaller than a
-  cell), and despawns once the app has its own. It follows camera changes. In
-  0.13 the plugin always spawned a camera.
-- **Fonts.** The default is Bevy's built-in font: ASCII and one face, so bold
-  and italic look regular and other symbols need a font set on
-  `TerminalRenderConfig` (box-drawing, block and braille are drawn without one).
-- **Order.** Add `WindowedPlugin` (and `Assets<Image>`) before the context is
-  inserted, as `WindowedPlugins` with `DefaultPlugins` does; otherwise the next
-  `PreUpdate` returns an error. Draw in `Update`, or in `PostUpdate` before
-  `TerminalSystems::Sync`.
+The renderer owns the primary window's default framebuffer. Replace texture,
+UI node and camera integration with a GL painter in `WindowedRenderSystems::Overlay`
+in `Last`. Obtain the shared `Arc<glow::Context>` from
+`NonSend<WindowedGraphics>::gl()` and destroy the painter's GL objects when
+`WindowedGraphicsClosing` fires. The [egui example](examples/windowed_egui/src/main.rs)
+shows this lifecycle on desktop and web.

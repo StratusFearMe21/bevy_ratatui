@@ -10,29 +10,46 @@ documentation = "https://docs.rs/bevy_ratatui"
 authors = ["cxreiff <cooper@cxreiff.com>", "Joshka"]
 categories = ["command-line-interface"]
 keywords = ["cli", "ratatui", "terminal", "tui", "bevy"]
-# The example fonts keep their own licenses (see `assets/fonts/`) and are not
-# published; `windowed_fonts`, which embeds some, builds from the repository only
-# (cargo drops its target from the published manifest).
-exclude = ["assets/", "examples/windowed_fonts.rs"]
+# Ship the optional bundled face and its license. Other fonts belong to the examples.
+exclude = ["assets/fonts/*", "!assets/fonts/dejavu-sans-mono/", "examples/windowed_fonts.rs"]
+
+[workspace]
+members = ["examples/windowed_egui"]
+default-members = ["."]
+
+[workspace.dependencies]
+bevy = { version = "0.19", default-features = false }
 
 [package.metadata.docs.rs]
 features = ["windowed"]
 
 [dependencies]
-bevy = { version = "0.20.0", default-features = false }
+bevy.workspace = true
 ratatui = { version = "0.30.1", default-features = false }
-bevy_terminal_ratatui = { version = "0.12.2", default-features = false, optional = true }
+ratatui-alacritty-next = { version = "0.1.0", git = "https://github.com/StratusFearMe21/ratatui-alacritty", optional = true }
+glow = { version = "0.17", optional = true }
+fontdb = { version = "0.24", default-features = false, features = ["std"], optional = true }
 
-# Saves and restores the console input mode around raw mode (crossterm's own dependency).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+glutin = { version = "0.32", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { version = "0.2", optional = true }
+web-sys = { version = "0.3", features = ["HtmlCanvasElement", "WebGl2RenderingContext"], optional = true }
+winit = { version = "0.30", default-features = false, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+getrandom = { version = "0.3", features = ["wasm_js"] }
+
+# Detect the launch console and save and restore its input mode around raw mode.
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", optional = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console"] }
 crossterm_winapi = { version = "0.9.1", optional = true }
 
 [dev-dependencies]
 color-eyre = "0.6"
 rand = "0.9"
-bevy = { version = "0.20.0", default-features = false, features = [
-  "bevy_state",
-] }
+bevy = { workspace = true, features = ["bevy_state"] }
 ratatui = { version = "0.30.1", default-features = false, features = [
   "underline-color",
   "layout-cache",
@@ -87,7 +104,7 @@ required-features = ["windowed"]
 [[example]]
 name = "windowed_system_fonts"
 path = "examples/windowed_system_fonts.rs"
-required-features = ["windowed", "bevy/system_font_discovery"]
+required-features = ["windowed"]
 
 [[test]]
 name = "pty"
@@ -114,7 +131,9 @@ opt-level = 3
 debug-assertions = false
 
 [features]
-default = ["crossterm"]
+default = ["crossterm", "default_fonts"]
+# Include DejaVu Sans Mono when the windowed backend is enabled.
+default_fonts = []
 # One backend (`crossterm` or `windowed`) is required. Both enable `bevy/std` so
 # Bevy uses its standard-library clock rather than the non-std tick fallback.
 # Both backends turn on Ratatui's scrolling regions, so this crate's backends always implement the
@@ -123,43 +142,35 @@ default = ["crossterm"]
 crossterm = [
   "ratatui/crossterm",
   "dep:crossterm_winapi",
+  "dep:windows",
   "ratatui/scrolling-regions",
   "bevy/std",
   "bevy/keyboard",
   "bevy/mouse",
 ]
-# The windowed backend renders the Ratatui buffer into a texture on the GPU
-# with `bevy_terminal` and displays it in a window, using Bevy's built-in
-# default monospace font (ASCII coverage, paired with procedural box-drawing,
-# block, shade, and braille sprites; no system font discovery required).
-# Applications can supply embedded or dynamically loaded font assets for broader
-# Unicode coverage or dedicated bold/italic faces at creation or swap them live.
-# It needs a render stack and a window, but none of Bevy's audio, 3D, animation,
-# gizmo, picking, scene or gamepad features. Downstream crates that want those
-# can enable them on their own `bevy` dependency; Cargo features are additive.
-# The platform lines are defaults an application would otherwise have to pick:
-# both Linux window protocols, WebGL2 on the web, and multithreading.
+# Bevy supplies the window and input. The terminal and overlays share its GL drawable.
 windowed = [
-  "dep:bevy_terminal_ratatui",
-  "bevy_terminal_ratatui/scrolling-regions",
+  "dep:ratatui-alacritty-next",
+  "dep:glow",
+  "dep:fontdb",
+  "dep:glutin",
+  "dep:wasm-bindgen",
+  "dep:web-sys",
+  "dep:winit",
   "ratatui/scrolling-regions",
-  # platform
   "bevy/std",
   "bevy/multi_threaded",
+  "bevy/web",
   "bevy/x11",
   "bevy/wayland",
-  "bevy/webgl2",
-  # windowing
-  "bevy/bevy_window",
   "bevy/bevy_winit",
-  # rendering the terminal texture
-  "bevy/bevy_render",
-  "bevy/bevy_core_pipeline",
-  "bevy/bevy_asset",
-  "bevy/bevy_image",
-  "bevy/bevy_text",
-  "bevy/default_font",
-  # `ImageNode` / `Node` used to present the texture
-  "bevy/bevy_ui",
-  "bevy/bevy_ui_render",
+  "bevy/keyboard",
+  "bevy/mouse",
 ]
+
+[patch.crates-io]
+ratatui = { git = "https://github.com/StratusFearMe21/ratatui", branch = "canvas-line-runs" }
+ratatui-core = { git = "https://github.com/StratusFearMe21/ratatui", branch = "canvas-line-runs" }
+ratatui-widgets = { git = "https://github.com/StratusFearMe21/ratatui", branch = "canvas-line-runs" }
+ratatui-crossterm = { git = "https://github.com/StratusFearMe21/ratatui", branch = "canvas-line-runs" }
+ratatui-termwiz = { git = "https://github.com/StratusFearMe21/ratatui", branch = "canvas-line-runs" }

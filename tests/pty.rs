@@ -32,7 +32,8 @@ mod scenario {
         prelude::*,
     };
     use bevy_ratatui::{
-        ContextSystems, CrosstermContext, TerminalContextPlugin, TerminalKeysPlugin,
+        ContextSystems, CrosstermContext, RatatuiPlugins, TerminalContextPlugin,
+        TerminalKeysPlugin,
         TerminalMode::{self, Focus, Kitty, Mouse, Paste},
         TerminalMousePlugin, TerminalPlugins,
         event::{InputSet, TerminalModeFailed},
@@ -72,13 +73,16 @@ mod scenario {
             }
             "retained_exit" => {
                 let mut app = App::new();
-                app.add_plugins((MinimalPlugins, plugins(true, true)))
+                let plugins = RatatuiPlugins::auto();
+                assert_eq!(plugins, RatatuiPlugins::Terminal);
+                app.add_plugins((plugins, TerminalMousePlugin))
+                    .add_systems(Update, draw)
                     .add_systems(
-                        Update,
-                        (draw, |mut exit: MessageWriter<AppExit>| {
+                        Last,
+                        (|mut exit: MessageWriter<AppExit>| {
                             exit.write_default();
                         })
-                            .chain(),
+                        .before(bevy_ratatui::TerminalExitSystems),
                     );
                 app.finish();
                 app.update();
@@ -555,6 +559,10 @@ mod scenario {
                 assert!(context.mode_enabled(Paste), "paste not retried");
             }
             "redirected" => {
+                #[cfg(feature = "windowed")]
+                assert_eq!(RatatuiPlugins::auto(), RatatuiPlugins::Windowed);
+                #[cfg(not(feature = "windowed"))]
+                assert_eq!(RatatuiPlugins::auto(), RatatuiPlugins::Terminal);
                 // Stdout is a file: refused before any I/O or hook, so the file stays empty and
                 // `run`'s hook, the sentinel, stays installed.
                 let sentinel = panic::take_hook();

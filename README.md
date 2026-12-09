@@ -13,21 +13,16 @@ Upgrading from 0.13? See the [migration guide](MIGRATION.md).
 
 ## getting started
 
-`cargo add bevy_ratatui ratatui`
+`cargo add bevy_ratatui --features windowed` enables windowed rendering alongside
+the default Crossterm backend. Add `ratatui` for widgets.
 
 ```rust
 use bevy::prelude::*;
-use bevy::app::ScheduleRunnerPlugin;
-use bevy_ratatui::{RatatuiContext, TerminalPlugins};
+use bevy_ratatui::{RatatuiContext, RatatuiPlugins};
 
 fn main() {
-    let frame_time = std::time::Duration::from_secs_f32(1. / 60.);
-
     App::new()
-        .add_plugins((
-            MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(frame_time)),
-            TerminalPlugins,
-        ))
+        .add_plugins(RatatuiPlugins::auto())
         .add_systems(Update, draw_system)
         .run();
 }
@@ -41,6 +36,15 @@ fn draw_system(mut context: RatatuiContext) -> Result {
     Ok(())
 }
 ```
+
+With both backends enabled, `auto()` draws in the terminal when stdout is a TTY
+and opens a window otherwise. It installs the Bevy runner for the selected
+backend. Builds with a single backend always use that backend.
+
+For a dual-mode Windows executable, place
+`#![cfg_attr(windows, windows_subsystem = "windows")]` at the top of the binary
+crate. The app then opens a window from Explorer and can attach to the parent
+console when launched from a shell. [Win32 AttachConsole](https://learn.microsoft.com/en-us/windows/console/attachconsole)
 
 ## input
 
@@ -139,13 +143,55 @@ Bevy's.
 
 - `crossterm` (default): the terminal backend, with Bevy's keyboard and mouse
   input types.
-- `windowed`: render in a window instead of the terminal, on the GPU via
-  [bevy_terminal](https://github.com/gold-silver-copper/bevy_terminal). It
-  enables the Bevy windowing, rendering, text and UI features it needs.
-  Configure it through `bevy_ratatui::windowed`.
+- `windowed` uses the sibling checkout at `../ratatui-alacritty-next` to paint
+  the primary Bevy window with desktop OpenGL 3.3 / OpenGL ES 3.0 or WebGL 2.
+  Use `WindowedPlugins` with `DefaultPlugins` and disable default features on
+  your own Bevy dependency to keep its renderer and UI out of the build.
+- `default_fonts` (enabled by default) embeds DejaVu Sans Mono when `windowed`
+  is also enabled. Console-only builds use the terminal's fonts.
 
-  Features only compile backends. Add `TerminalPlugins` with `MinimalPlugins` or
-  `WindowedPlugins` with `DefaultPlugins`. Try `cargo run --example demo --features windowed -- --windowed`, then omit `--windowed` to run the same binary in a terminal.
+### Windowed rendering and egui
+
+`ResMut<WindowedContext>` and `RatatuiContext` work in ordinary drawing systems.
+`WindowedSettings` selects the font database and logical font size. To supply
+your own fonts, set `default-features = false` and `features = ["windowed"]`
+on the `bevy_ratatui` dependency. The database starts empty and the terminal
+begins rendering when you load a face. A startup system can load an app asset.
+
+```rust,ignore
+use bevy::prelude::*;
+use bevy_ratatui::windowed::WindowedSettings;
+
+fn load_font(mut settings: ResMut<WindowedSettings>) {
+    settings.fonts.load_font_data(include_bytes!("../assets/MyMono.ttf").to_vec());
+}
+```
+
+Named colors and indices 0–15 use the Linux virtual-console palette. Indices
+16–231 use the xterm 6×6×6 color cube, and 232–255 use its grayscale ramp.
+Reset text is light gray (`#aaaaaa`) on black. `Color::Rgb` uses the supplied
+RGB values directly.
+
+The plugin creates the drawable in `PreUpdate` when the primary winit window
+exists. Read `NonSend<WindowedGraphics>` on the main thread and clone
+`graphics.gl()` to get the terminal's `Arc<glow::Context>`. Put a painter in
+`WindowedRenderSystems::Overlay` in `Last`. Its systems run after the terminal
+has painted the default framebuffer and before presentation. Set up the GL
+state your painter needs and release its GL objects on `WindowedGraphicsClosing`.
+
+The overlay example uses `bevy_egui` with default features disabled for input
+and layout, and passes its paint jobs and texture updates to `egui_glow`.
+[Windowed egui example](examples/windowed_egui/src/main.rs)
+
+```sh
+cargo run -p windowed-egui
+cargo build -p windowed-egui --target wasm32-unknown-unknown
+```
+
+Run `cargo run --features windowed --example demo` to try automatic selection.
+Append `-- --windowed` to open a window from a terminal. For a WebGL build
+of the demo with its bundled font, use
+`--target wasm32-unknown-unknown --no-default-features --features windowed,default_fonts`.
 
 Both backends turn on Ratatui's `scrolling-regions` feature, which extends its
 `Backend` trait across the build: a custom `Backend` in the same build, in the
@@ -183,8 +229,8 @@ application or a third-party crate, must implement `scroll_region_up` and
 
 | bevy | bevy_ratatui  |
 |------|---------------|
-| 0.20 | 0.13.0–0.14.0 |
-| 0.19 | 0.11.2–0.12.0 |
+| 0.20 | 0.13.0 (released) |
+| 0.19 | current checkout, 0.11.2–0.12.0 |
 | 0.18 | 0.11.0–0.11.1 |
 | 0.17 | 0.10          |
 | 0.16 | 0.9           |
@@ -206,9 +252,8 @@ This project is licensed under either of
 
 at your option.
 
-The fonts under [assets/fonts](assets/fonts) are used by the examples only, are
-not part of the published crate, and keep their own licenses, which sit beside
-them.
+The embedded DejaVu Sans Mono face and the additional example fonts retain
+their own licenses under [assets/fonts](assets/fonts).
 
 ## contribution
 

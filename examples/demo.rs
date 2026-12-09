@@ -1,24 +1,24 @@
 //! A counter drawn with the same `RatatuiContext` system in either backend.
-//! With both features, pass `--windowed` to open a window instead of the terminal.
+//! With both features, the launch terminal selects the backend. Pass `--windowed` to force a window.
 //!
 //! Keys:
 //! - Left & Right: modify the counter
 //! - Q or Esc: quit
 //! - P: panic (tests the color_eyre panic hooks)
 
-use core::panic;
-#[cfg(feature = "crossterm")]
-use std::time::Duration;
+#![cfg_attr(all(windows, feature = "windowed"), windows_subsystem = "windows")]
 
+use core::panic;
+
+#[cfg(feature = "crossterm")]
+use bevy::state::app::StatesPlugin;
 use bevy::{
     app::AppExit,
     diagnostic::FrameCount,
     input::{ButtonState, keyboard::KeyboardInput},
     prelude::*,
 };
-#[cfg(feature = "crossterm")]
-use bevy::{app::ScheduleRunnerPlugin, state::app::StatesPlugin};
-use bevy_ratatui::RatatuiContext;
+use bevy_ratatui::{RatatuiContext, RatatuiPlugins};
 use ratatui::widgets::{FrameExt, Widget};
 use ratatui::{
     buffer::Buffer,
@@ -29,26 +29,14 @@ use ratatui::{
 };
 
 fn main() -> Result<()> {
+    let plugins = launch_plugins();
     color_eyre::install()?;
 
     let mut app = App::new();
-
-    let windowed = cfg!(feature = "windowed")
-        && (!cfg!(feature = "crossterm") || std::env::args_os().any(|arg| arg == "--windowed"));
+    app.add_plugins(plugins);
     #[cfg(feature = "crossterm")]
-    if !windowed {
-        app.add_plugins((
-            MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(Duration::from_secs_f32(
-                1. / 60.,
-            ))),
-            StatesPlugin,
-            bevy_ratatui::TerminalPlugins,
-        ));
-    }
-
-    #[cfg(feature = "windowed")]
-    if windowed {
-        app.add_plugins((DefaultPlugins, bevy_ratatui::WindowedPlugins));
+    if plugins == RatatuiPlugins::Terminal {
+        app.add_plugins(StatesPlugin);
     }
 
     app.init_resource::<BackgroundColor>()
@@ -69,6 +57,14 @@ fn main() -> Result<()> {
         .run();
 
     Ok(())
+}
+
+fn launch_plugins() -> RatatuiPlugins {
+    #[cfg(all(feature = "windowed", not(target_arch = "wasm32")))]
+    if std::env::args_os().any(|arg| arg == "--windowed") {
+        return RatatuiPlugins::Windowed;
+    }
+    RatatuiPlugins::auto()
 }
 
 fn ui_system(

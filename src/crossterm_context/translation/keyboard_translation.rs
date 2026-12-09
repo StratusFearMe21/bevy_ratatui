@@ -313,7 +313,7 @@ fn forward_keys(
                 .is_some_and(|c| c.mode_enabled(TerminalMode::Kitty)));
     #[cfg(test)]
     let native = birth_mode.map_or(native, |mode| mode.0);
-    use Release::{Terminal, Timer};
+    use self::Release::{Terminal, Timer};
     let release = if native { Terminal } else { Timer };
 
     // A new session, or none, releases every hold.

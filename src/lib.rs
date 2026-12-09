@@ -1,12 +1,12 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 // These lints deny the listed panicking constructs in library code (not every possible panic);
 // `dbg_macro` and the print lints are here because stray output corrupts the terminal (deliberate
 // writes to `stderr()` stay allowed), and `mem_forget` because a forgotten terminal leaks its cell
 // buffers on every stale drop. `unused_must_use` keeps an ignored `Result` visible, and
 // `allow_attributes_without_reason` makes every local `#[allow]` say why; any of them needs
 // review. The crate root covers only this library: examples, integration and doc tests are other
-// crates, and `cfg(test)` builds (unit tests) are exempt from the denies, not from `forbid`.
+// crates, and `cfg(test)` builds (unit tests) are exempt from the denies, not from the unsafe-code lint.
 #![cfg_attr(
     not(test),
     deny(
@@ -31,7 +31,7 @@
 )]
 //! Plugins for building terminal applications with [Bevy] and [Ratatui].
 //!
-//! Features make backends available; the app selects exactly one plugin group. Use
+//! [`RatatuiPlugins::auto`] selects a backend and its Bevy runner at startup. For explicit setup use
 //! `TerminalPlugins` for crossterm or `WindowedPlugins` for a Bevy window.
 //! `RatatuiContext` is a drawing system parameter, not a resource. Use a concrete
 //! `CrosstermContext` (its session, suspended and resumed in place) or `WindowedContext` (the
@@ -39,32 +39,21 @@
 //!
 //! # Example
 //!
-//! With the default `crossterm` backend (the `windowed` one needs `DefaultPlugins` instead):
-//!
 //! ```rust,no_run
-//! # #[cfg(feature="crossterm")]
-//! # mod example {
-//! use std::time::Duration;
-//!
-//! use bevy::{app::ScheduleRunnerPlugin, prelude::*};
-//! use bevy_ratatui::{RatatuiContext, TerminalPlugins};
+//! use bevy::prelude::*;
+//! use bevy_ratatui::{RatatuiContext, RatatuiPlugins};
 //!
 //! fn main() {
-//!     let frame_time = Duration::from_secs_f32(1. / 60.);
 //!     App::new()
-//!         .add_plugins((
-//!             MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(frame_time)),
-//!             TerminalPlugins,
-//!         ))
+//!         .add_plugins(RatatuiPlugins::auto())
 //!         .add_systems(Update, draw_system)
 //!         .run();
 //! }
 //!
 //! fn draw_system(mut context: RatatuiContext) -> Result {
-//!     context.draw(|frame| frame.render_widget("hello world, Ctrl+C quits", frame.area()))?;
+//!     context.draw(|frame| frame.render_widget("hello world", frame.area()))?;
 //!     Ok(())
 //! }
-//! # }
 //! ```
 //!
 //! See the [examples] directory for more.
@@ -72,7 +61,7 @@
 //! # Drawing a frame
 //!
 //! Call [`RatatuiContext::draw`] once per frame, from one system in `Update`
-//! (or, in windowed builds, in `PostUpdate` before `TerminalSystems::Sync`). A second `draw` in the
+//! or, in windowed builds, in `PostUpdate`. The window is painted in `Last`. A second `draw` in the
 //! same frame starts from a cleared buffer and replaces the first. To compose a frame from several
 //! systems, render into the buffer that `CrosstermContext::frame_buffer` lends and present it
 //! once with `CrosstermContext::present_buffer` (with a `WindowedContext`, `Terminal`'s
@@ -124,14 +113,14 @@ mod windowed_context;
 
 #[cfg(feature = "crossterm")]
 pub use crossterm_context::{
-    TerminalContextPlugin, TerminalPlugins,
+    TerminalContextPlugin, TerminalExitSystems, TerminalPlugins,
     context::{CrosstermContext, TerminalMode},
     crossterm, event,
     translation::{
         self, keyboard_translation::TerminalKeysPlugin, mouse_translation::TerminalMousePlugin,
     },
 };
-pub use ratatui_plugin::{ContextSystems, RatatuiContext};
+pub use ratatui_plugin::{ContextSystems, RatatuiContext, RatatuiPlugins};
 #[cfg(feature = "windowed")]
 pub use windowed_context::{
     WindowedContextPlugin, WindowedPlugins, context::WindowedContext, windowed,
@@ -140,11 +129,8 @@ pub use windowed_context::{
 /// The terminal cell under the mouse, or `None` when it is over no cell, updated in `PreUpdate`.
 /// It is sampled once per update, not per click: a button message carries no cell.
 ///
-/// In a window, `WindowedPlugin` inserts it and samples it in `WindowedSystems` from the pointer
-/// and the last completed UI layout. It is `None` while the terminal view is hidden, transparent,
-/// not drawn, or off its camera, and when the pointer is outside the visible terminal. Occlusion by
-/// other UI nodes is not checked, and the view is assumed to keep its default image box and
-/// orientation.
+/// In a window, `WindowedPlugin` samples the primary window's physical cursor position after
+/// input in `WindowedSystems`. A cursor in the partial-cell margin has no cell.
 ///
 /// In a terminal, only `TerminalMousePlugin` inserts it, as it builds: without that plugin,
 /// `Res<MouseCell>` fails with Bevy's missing-resource error. It holds the cell of the last mouse

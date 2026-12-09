@@ -1,5 +1,109 @@
-use bevy::{ecs::system::SystemParam, prelude::*};
+use bevy::{app::PluginGroupBuilder, ecs::system::SystemParam, prelude::*};
 use ratatui::{CompletedFrame, Frame};
+
+/// A Ratatui backend together with the Bevy plugins that drive its event loop.
+///
+/// Add this group directly to a new app. For a custom Bevy setup, use the
+/// backend-only `TerminalPlugins` or `WindowedPlugins` group instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RatatuiPlugins {
+    /// Crossterm with `MinimalPlugins` and a 60 Hz schedule runner.
+    #[cfg(feature = "crossterm")]
+    Terminal,
+    /// The windowed renderer with `DefaultPlugins` and its winit runner.
+    #[cfg(feature = "windowed")]
+    Windowed,
+}
+
+impl RatatuiPlugins {
+    /// Select the terminal when stdout is a TTY, or a window otherwise.
+    /// A single-backend build always selects its compiled backend.
+    ///
+    /// On Windows with Crossterm enabled, this tries to attach to the parent's
+    /// console and respects redirected stdout. Put `#![cfg_attr(windows,
+    /// windows_subsystem = "windows")]` in a dual-mode executable so launching
+    /// it from Explorer opens the graphical window.
+    ///
+    /// ```no_run
+    /// use bevy::prelude::*;
+    /// use bevy_ratatui::RatatuiPlugins;
+    ///
+    /// App::new().add_plugins(RatatuiPlugins::auto()).run();
+    /// ```
+    #[must_use]
+    pub fn auto() -> Self {
+        #[cfg(feature = "crossterm")]
+        if terminal_available() {
+            return Self::Terminal;
+        }
+        #[cfg(feature = "windowed")]
+        {
+            Self::Windowed
+        }
+        #[cfg(all(feature = "crossterm", not(feature = "windowed")))]
+        {
+            Self::Terminal
+        }
+    }
+}
+
+#[cfg(feature = "crossterm")]
+fn terminal_available() -> bool {
+    use std::io::{IsTerminal, stdout};
+    #[cfg(windows)]
+    {
+        use windows::Win32::{
+            Foundation::ERROR_ACCESS_DENIED,
+            Storage::FileSystem::{FILE_TYPE_DISK, FILE_TYPE_PIPE, GetFileType},
+            System::Console::{
+                ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE,
+            },
+        };
+
+        // SAFETY: the handle is borrowed from the process and AttachConsole takes
+        // the documented parent-process sentinel.
+        #[allow(
+            unsafe_code,
+            reason = "Win32 exposes standard handles and parent-console attachment through FFI."
+        )]
+        unsafe {
+            // AttachConsole can replace standard handles. Preserve explicitly redirected output.
+            // A GUI-subsystem launch can have no stdout handle until attachment succeeds.
+            if let Ok(handle) = GetStdHandle(STD_OUTPUT_HANDLE)
+                && matches!(GetFileType(handle), FILE_TYPE_DISK | FILE_TYPE_PIPE)
+                && !stdout().is_terminal()
+            {
+                return false;
+            }
+            // ERROR_ACCESS_DENIED means we are already attached to a console.
+            if let Err(error) = AttachConsole(ATTACH_PARENT_PROCESS)
+                && error.code() != ERROR_ACCESS_DENIED.to_hresult()
+            {
+                return false;
+            }
+        }
+    }
+    stdout().is_terminal()
+}
+
+impl PluginGroup for RatatuiPlugins {
+    fn build(self) -> PluginGroupBuilder {
+        match self {
+            #[cfg(feature = "crossterm")]
+            Self::Terminal => {
+                use bevy::app::ScheduleRunnerPlugin;
+                use std::time::Duration;
+                MinimalPlugins
+                    .set(ScheduleRunnerPlugin::run_loop(Duration::from_secs_f64(
+                        1.0 / 60.0,
+                    )))
+                    .add_group(crate::TerminalPlugins)
+            }
+            #[cfg(feature = "windowed")]
+            Self::Windowed => DefaultPlugins.build().add_group(crate::WindowedPlugins),
+        }
+    }
+}
 
 /// Draw with either group's concrete context, without owning a second session.
 ///
@@ -83,9 +187,5 @@ pub(crate) fn add_context<Own: Resource>(app: &mut App, init: fn() -> Result<Own
 /// by an [`ApplyDeferred`] if `auto_insert_apply_deferred` is off). Initial `OnEnter` systems run
 /// before `PreStartup`, so they need a context inserted before `App::run`. The other backend's
 /// context in the world makes setup fail.
-///
-/// With the windowed backend, `TerminalRenderConfig` exists only if `WindowedPlugin` was added
-/// before the context was inserted, and `TerminalTexture` only if `Assets<Image>` also existed
-/// then (as with `DefaultPlugins`, or `AssetPlugin` plus `init_asset::<Image>()`).
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ContextSystems;

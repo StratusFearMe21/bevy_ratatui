@@ -18,6 +18,11 @@ fn main() {
 
     // The child runs one case, reports it on stderr, and panics (exits nonzero) if it went wrong.
     let arg = env::args().nth(1).unwrap_or_default();
+    #[cfg(feature = "windowed")]
+    if let Some(case) = arg.strip_prefix("--auto=") {
+        test_auto(case);
+        return;
+    }
     if let Some(case) = arg.strip_prefix("--child=") {
         match (case, bevy_ratatui::CrosstermContext::init()) {
             ("teardown", Ok(context)) => {
@@ -71,6 +76,15 @@ fn main() {
         return;
     }
 
+    #[cfg(feature = "windowed")]
+    assert!(
+        process::Command::new(env::current_exe().expect("test executable"))
+            .arg("--auto=parent")
+            .status()
+            .expect("launch isolated parent")
+            .success()
+    );
+
     let (console, parent) = match found.and_then(|c| c.mode().map(|mode| (c, mode))) {
         Ok(found) => found,
         Err(err) => return println!("console_mode: SKIPPED, no console on CONIN$ ({err})"),
@@ -119,4 +133,49 @@ fn main() {
     };
     let failures = Vec::from_iter([outcome, restored].into_iter().flat_map(Result::err));
     assert!(failures.is_empty(), "console_mode: {}", failures.join("; "));
+}
+
+#[cfg(all(windows, feature = "windowed"))]
+fn test_auto(case: &str) {
+    use bevy_ratatui::RatatuiPlugins;
+    use std::process::{Command, Stdio};
+    use windows::Win32::{
+        Foundation::HANDLE,
+        System::Console::{AllocConsole, FreeConsole, STD_OUTPUT_HANDLE, SetStdHandle},
+    };
+
+    match case {
+        "parent" => {
+            let run = |case: &str| {
+                let child = Command::new(std::env::current_exe().expect("test executable"))
+                    .arg(format!("--auto={case}"))
+                    .stdout(Stdio::piped())
+                    .status()
+                    .expect("launch probe");
+                assert!(child.success(), "backend selection failed for {case}");
+            };
+            // Only this helper changes its console attachment.
+            unsafe { FreeConsole() }.ok();
+            run("no-console");
+            unsafe { AllocConsole() }.expect("allocate the parent's console");
+            run("attach");
+            run("redirected");
+        }
+        "attach" | "no-console" => {
+            // Reproduce a GUI-subsystem launch with no console and no stdout handle.
+            unsafe {
+                FreeConsole().ok();
+                SetStdHandle(STD_OUTPUT_HANDLE, HANDLE::default()).expect("clear stdout");
+            }
+            let expected = if case == "attach" {
+                RatatuiPlugins::Terminal
+            } else {
+                RatatuiPlugins::Windowed
+            };
+            assert_eq!(RatatuiPlugins::auto(), expected);
+            assert_eq!(RatatuiPlugins::auto(), expected, "repeated selection");
+        }
+        "redirected" => assert_eq!(RatatuiPlugins::auto(), RatatuiPlugins::Windowed),
+        _ => panic!("unknown probe {case}"),
+    }
 }

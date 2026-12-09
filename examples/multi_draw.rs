@@ -506,93 +506,11 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(feature = "windowed")]
-    #[test]
-    fn an_idle_resize_keeps_the_frame_until_the_next_draw() -> Result {
-        fn grid(app: &App) -> &bevy_ratatui::windowed::TerminalGrid {
-            app.world().resource::<Context>().backend().grid()
-        }
-        fn resize(app: &mut App, columns: u16, rows: u16) {
-            let mut context = app.world_mut().resource_mut::<Context>();
-            Terminal::backend_mut(&mut context).resize(columns, rows);
-        }
-
-        let mut app = App::new();
-        app.insert_resource(Context::init()?)
-            .add_message::<KeyboardInput>()
-            .add_plugins(multi_draw);
-        app.update();
-        let size = grid(&app).size();
-        let composed = grid(&app).to_string();
-        for text in ["multi_draw", SIDEBAR, EDITOR, FOOTER] {
-            assert!(composed.contains(text), "{text:?} is missing");
-        }
-        let editor = Panes::split(Rect::new(0, 0, size.width, size.height)).editor;
-        assert!(grid(&app).cursor_visible());
-        assert_eq!(
-            grid(&app).cursor_position(),
-            bevy_ratatui::windowed::CellPosition::new(editor.x + 1, editor.y + 1)
-        );
-
-        // Redraw on change only: the change draws one more frame, the next is idle.
-        app.world_mut()
-            .resource_mut::<Ui>()
-            .apply(Action::ToggleRedraw);
-        app.update();
-        let drawn = grid(&app).to_string();
-        assert!(drawn.contains("redraw: on change"));
-        app.update();
-        assert_eq!(grid(&app).to_string(), drawn);
-
-        // An idle resize keeps Ratatui's buffer size and the last frame.
-        resize(&mut app, 30, 6);
-        app.update();
-        assert_eq!(
-            app.world_mut()
-                .resource_mut::<Context>()
-                .current_buffer_mut()
-                .area,
-            Rect::new(0, 0, size.width, size.height)
-        );
-        assert!(grid(&app).row_text(0).starts_with(" multi_draw | frame"));
-        assert!(grid(&app).to_string().contains(SIDEBAR));
-        resize(&mut app, size.width, size.height);
-        app.update();
-        assert_eq!(grid(&app).to_string(), drawn);
-
-        // The next change draws at the new size.
-        resize(&mut app, 60, 10);
-        {
-            let mut ui = app.world_mut().resource_mut::<Ui>();
-            ui.apply(Action::Next);
-            ui.apply(Action::ToggleCursor);
-        }
-        app.update();
-        assert_eq!(
-            (grid(&app).size().width, grid(&app).size().height),
-            (60, 10)
-        );
-        assert!(!grid(&app).cursor_visible());
-        assert!(grid(&app).row_text(9).contains(FOOTER));
-        let redrawn = grid(&app).to_string();
-        for text in ["multi_draw", SIDEBAR, "A terminal that is also a window."] {
-            assert!(redrawn.contains(text), "{text:?} is missing after a resize");
-        }
-        Ok(())
-    }
-
     #[test]
     fn systems_schedule_without_ambiguities() {
         let mut app = App::new();
         #[cfg(feature = "windowed")]
-        {
-            use bevy_ratatui::windowed::{TerminalSystems, WindowedPlugin};
-            // `bevy_terminal` leaves its own two `Build` systems unordered.
-            app.add_plugins(WindowedPlugin).configure_sets(
-                PostUpdate,
-                TerminalSystems::Build.ambiguous_with(TerminalSystems::Build),
-            );
-        }
+        app.add_plugins(bevy_ratatui::windowed::WindowedPlugin);
         app.add_plugins(multi_draw);
 
         for label in [Update.intern(), PostUpdate.intern()] {

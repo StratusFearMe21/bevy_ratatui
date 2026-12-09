@@ -1,6 +1,6 @@
 use bevy::prelude::*;
-use bevy_terminal_ratatui::RatatuiBackend;
 use ratatui::Terminal;
+use ratatui_alacritty_next::GridBackend as RatatuiBackend;
 
 /// The context of the windowed backend: a Ratatui [`Terminal`] whose grid
 /// [`WindowedPlugin`](crate::windowed::WindowedPlugin) shows in a window. See
@@ -12,8 +12,7 @@ use ratatui::Terminal;
 pub struct WindowedContext {
     #[deref]
     terminal: Terminal<RatatuiBackend>,
-    /// Whether the grid was fitted to the view's camera since this value was created or inserted:
-    /// until then the texture holds the 80×24 grid it starts with.
+    /// A newly inserted grid must repaint even if the drawable size stayed the same.
     pub(crate) fitted: bool,
 }
 
@@ -27,7 +26,7 @@ impl std::fmt::Debug for WindowedContext {
 impl WindowedContext {
     /// Create a terminal backed by the windowed renderer. The grid starts at 80×24, then
     /// [`WindowedPlugin`](crate::windowed::WindowedPlugin) fits it to the
-    /// viewport of the camera showing it.
+    /// physical pixels of the primary window.
     pub fn init() -> Result<Self> {
         Ok(Self {
             terminal: Terminal::new(RatatuiBackend::new(80, 24))?,
